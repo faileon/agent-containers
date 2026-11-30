@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runtime user setup for agent-base:v2.
+# Runtime user setup for agent-base.
 #
 # The image contains no user-specific data. At start (as root) this script
 # creates a user matching the host, so bind mounts at host paths are usable:

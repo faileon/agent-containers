@@ -1,12 +1,12 @@
 # Build stage
-FROM agent-base AS builder
+FROM agent-base:legacy AS builder
 
 # Install OpenAI Codex in the builder stage
 RUN npm install -g @openai/codex && \
   echo "Installed Codex version: $(codex --version)"
 
 # Runtime stage
-FROM agent-base
+FROM agent-base:legacy
 
 # Copy the installed Codex from builder
 # We must use --chown to ensure the node user owns the copied files

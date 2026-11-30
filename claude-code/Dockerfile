@@ -1,5 +1,5 @@
 # Build stage
-FROM agent-base AS builder
+FROM agent-base:legacy AS builder
 
 # Install build dependencies and Claude Code
 RUN npm install -g @anthropic-ai/claude-code && \
@@ -7,7 +7,7 @@ RUN npm install -g @anthropic-ai/claude-code && \
 
 RUN npm install -g typescript typescript-language-server
 # Runtime stage
-FROM agent-base
+FROM agent-base:legacy
 
 # Copy the installed Claude Code + TS language server from builder
 COPY --from=builder --chown=node:node /home/node/.npm-global /home/node/.npm-global

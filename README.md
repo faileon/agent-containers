@@ -30,12 +30,14 @@ make claude-code
 
 ### Architecture
 
-The project uses a multi-stage build approach with a common base image
-(`agent-base`) that contains shared dependencies and configuration.
-Tool-specific images extend this base with their unique requirements:
+The project uses a multi-stage build approach with common base images that
+contain shared dependencies and configuration. Tool-specific images extend
+them with their unique requirements:
 
 ```
-agent-base
+agent-base          (base/Dockerfile, user-agnostic, see open-code/README.md)
+└── open-code
+agent-base:legacy   (base/Dockerfile.legacy, baked-in 'node' user)
 ├── claude-code
 └── openai-codex
 ```
@@ -48,14 +50,14 @@ Each Dockerfile uses multi-stage builds to:
 
 ### Bundled tooling
 
-`agent-base` (and therefore every agent image) includes, besides the apt
-packages listed in `base/Dockerfile`:
+Both base images (and therefore every agent image) include, besides the apt
+packages listed in their Dockerfile:
 
 - `gh` (+ `gh-stack` extension), `bun`/`bunx`, `corepack`, `agent-browser`
-- `k6` (pinned in `base/Dockerfile`). The browser module is preconfigured to
+- `k6` (pinned in the Dockerfiles). The browser module is preconfigured to
   use the image's Chromium via `K6_BROWSER_EXECUTABLE_PATH`, headless, with
   `no-sandbox`.
-- `uv`/`uvx` (pinned in `base/Dockerfile`). Uses the system `python3` or
+- `uv`/`uvx` (pinned in the Dockerfiles). Uses the system `python3` or
   downloads managed Pythons as needed; `uv tool install` puts binaries in
   `~/.local/bin`, which is on `PATH`.
 
@@ -67,7 +69,7 @@ To upgrade k6 or uv, bump the image tags in the `COPY --from=` lines and run
 The build system supports caching control options:
 
 ```bash
-# Build all containers (base, claude-code, openai-codex)
+# Build all containers (base, base-legacy, claude-code, openai-codex, open-code)
 make all
 
 # Build just the base image

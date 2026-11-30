@@ -1,4 +1,4 @@
-# OpenCode v2 server (headless `opencode serve`) for remote/bare-metal hosts.
+# OpenCode server (headless `opencode serve`) for remote/bare-metal hosts.
 #
 #   cp .env.example .env   # fill in, chmod 600 .env
 #   docker compose --profile gpu up -d    # all GPUs
@@ -40,7 +40,7 @@ x-opencode-env: &opencode-env
   NTFY_TOKEN: ${NTFY_TOKEN:-}
 
 x-opencode: &opencode
-  image: open-code:v2
+  image: open-code
   init: true
   restart: unless-stopped
   network_mode: host
@@ -54,11 +54,11 @@ x-opencode: &opencode
     # projects
     - ${PROJECTS_DIR:-${HOST_HOME}/Projects}:${PROJECTS_DIR:-${HOST_HOME}/Projects}
     - /opt/services:/opt/services
-    # opencode v2 dirs (host *-v2 copies, see migrate-v2.sh) at the default paths
-    - ${HOST_HOME}/.config/opencode-v2:${HOST_HOME}/.config/opencode
-    - ${HOST_HOME}/.local/share/opencode-v2:${HOST_HOME}/.local/share/opencode
-    - ${HOST_HOME}/.local/state/opencode-v2:${HOST_HOME}/.local/state/opencode
-    - ${HOST_HOME}/.cache/opencode-v2:${HOST_HOME}/.cache/opencode
+    # opencode config, data (sessions, auth), state and cache
+    - ${HOST_HOME}/.config/opencode:${HOST_HOME}/.config/opencode
+    - ${HOST_HOME}/.local/share/opencode:${HOST_HOME}/.local/share/opencode
+    - ${HOST_HOME}/.local/state/opencode:${HOST_HOME}/.local/state/opencode
+    - ${HOST_HOME}/.cache/opencode:${HOST_HOME}/.cache/opencode
     # pnpm store shared with the host (same path -> identical installs)
     - ${HOST_HOME}/.local/share/pnpm:${HOST_HOME}/.local/share/pnpm
     # tool auth
@@ -77,7 +77,7 @@ services:
   opencode-gpu:
     <<: *opencode
     profiles: [gpu]
-    container_name: opencode-v2-gpu
+    container_name: opencode-gpu
     deploy:
       resources:
         reservations:
@@ -89,7 +89,7 @@ services:
   opencode-cpu:
     <<: *opencode
     profiles: [cpu]
-    container_name: opencode-v2-cpu
+    container_name: opencode-cpu
 
   # Hatchet worker for the agent workflows versioned in a project (DWA:
   # tools/agent-workflows). Same image and mounts as the server, no ports: it
@@ -98,7 +98,7 @@ services:
   workflow-worker:
     <<: *opencode
     profiles: [workflows]
-    container_name: opencode-v2-workflow-worker
+    container_name: opencode-workflow-worker
     working_dir: ${WF_WORKER_DIR:-${PROJECTS_DIR:-${HOST_HOME}/Projects}/datera/dwa}
     command: ["pnpm", "wf", "worker"]
     depends_on:
@@ -108,7 +108,7 @@ services:
   hatchet-postgres:
     image: postgres:15.6
     profiles: [workflows]
-    container_name: opencode-v2-hatchet-postgres
+    container_name: opencode-hatchet-postgres
     command: postgres -c 'max_connections=200'
     restart: unless-stopped
     environment:
@@ -129,7 +129,7 @@ services:
   hatchet-lite:
     image: ghcr.io/hatchet-dev/hatchet/hatchet-lite:v0.110.8
     profiles: [workflows]
-    container_name: opencode-v2-hatchet
+    container_name: opencode-hatchet
     restart: unless-stopped
     ports:
       - 127.0.0.1:${HATCHET_PORT:-8888}:8888
@@ -165,7 +165,7 @@ services:
   ntfy:
     image: binwiederhier/ntfy:v2.34.0
     profiles: [workflows]
-    container_name: opencode-v2-ntfy
+    container_name: opencode-ntfy
     restart: unless-stopped
     command: serve
     ports:
@@ -188,7 +188,7 @@ services:
   # HTTPS in front of the server (browser/mobile). Starts with either profile.
   caddy:
     image: caddy:2
-    container_name: opencode-v2-caddy
+    container_name: opencode-caddy
     restart: unless-stopped
     network_mode: host
     environment:

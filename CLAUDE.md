@@ -6,15 +6,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `make all` - Build all containers
 - `make claude-code` - Build Claude Code container
 - `make openai-codex` - Build OpenAI Codex container
-- `make open-code` - Build OpenCode v1 container (old `agent-base`)
-- `make open-code-v2` - Build `agent-base:v2` (Ubuntu 26.04, runtime user via `base/entrypoint.sh`) and `open-code:v2`
+- `make open-code` - Build `agent-base` (Ubuntu 26.04, runtime user via `base/entrypoint.sh`) and `open-code`
+- `claude-code` / `openai-codex` build on `agent-base:legacy` (`base/Dockerfile.legacy`)
 - `make clean` - Remove Docker images and prune dangling images
 
 ## Run Commands
 - Claude Code: `docker run -it --rm -v ${HOME}/.config/claude/claude.json:/home/codeuser/.claude.json:rw -v $(pwd):/app:rw claude-code`
 - OpenAI Codex: `docker run -it --rm -e OPENAI_API_KEY -v ${HOME}/.config/codex:/home/codeuser/.codex:rw -v $(pwd):/app:rw openai-codex`
-- OpenCode v1: `open-code/oc1`; v2 local: `open-code/oc2` (same-path mounts, see `open-code/README.md`)
-- OpenCode v2 server: `cd open-code && docker compose --profile gpu|cpu up -d` (needs `.env` from `.env.example`)
+- OpenCode local: `open-code/oc` (same-path mounts, see `open-code/README.md`)
+- OpenCode server: `cd open-code && docker compose --profile gpu|cpu up -d` (needs `.env` from `.env.example`)
 - Aider: `docker run -it --rm --user $(id -u):$(id -g) -e OPENAI_API_KEY -e ANTHROPIC_API_KEY -v $(pwd):/app:rw paulgauthier/aider`
 
 ## Code Style Guidelines

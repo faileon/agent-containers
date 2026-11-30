@@ -1,27 +1,19 @@
 # Open Code
 
-Two images live side by side:
-
-| image          | base            | OpenCode            | launcher | config/state dirs on host          |
-|----------------|-----------------|---------------------|----------|------------------------------------|
-| `open-code:v1` | `agent-base`    | `opencode-ai` (1.x) | `oc1`    | `~/.config/opencode`, ...          |
-| `open-code:v2` | `agent-base:v2` | `@opencode/cli` (2.x) | `oc2`, `docker-compose.yaml` | `~/.config/opencode-v2`, ... |
-
-v1 and v2 must not share config/state (v2 converts it in place, v1 cannot read
-it back), hence the separate `*-v2` directories on the host. Inside the
-container they are mounted at the default paths, so OpenCode needs no extra
-flags.
+Image `open-code` (`@opencode/cli`, 2.x) on `agent-base`. Run it locally with
+`oc` or as a server with `docker-compose.yaml`. Both use the host's
+`~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode` and
+`~/.cache/opencode`, mounted at the same paths.
 
 ## Build
 
 ```bash
-make open-code      # v1 (old base, tag `open-code`; `docker tag open-code open-code:v1`)
-make open-code-v2   # v2 -> agent-base:v2, open-code:v2
+make open-code      # agent-base, open-code
 ```
 
-Add apt packages via `LOCAL_TOOLS` in `base/Dockerfile.v2`.
+Add apt packages via `LOCAL_TOOLS` in `base/Dockerfile`.
 
-### What is different in the v2 base image
+### The base image
 
 - Ubuntu 26.04 + git from the git-core PPA (recent git, worktree fixes).
 - **User agnostic**: nothing user specific is baked in. All tools live in
@@ -38,7 +30,7 @@ Add apt packages via `LOCAL_TOOLS` in `base/Dockerfile.v2`.
   `/etc/agent/ca-certificates` are trusted by the system store, Node
   (`NODE_EXTRA_CA_CERTS`) and Chromium/agent-browser (user NSS db). Compose
   mounts `AGENT_CA_DIR` (default `open-code/ca-certificates/`, git-ignored),
-  `oc2` mounts `OC2_CA_DIR`.
+  `oc` mounts `OC_CA_DIR`.
 - `npm i -g` / `bun` installs go to `$HOME/.local` / `$HOME/.bun`.
 - pnpm `storeDir` defaults to `$HOME/.local/share/pnpm/store` (written to
   `~/.config/pnpm/config.yaml` only if that file does not exist yet).
@@ -77,7 +69,7 @@ the host (it is).
 ### Worktrees in OpenCode
 
 Default worktree location is the OpenCode data dir. To keep worktrees next to
-the repo (visible to host tools, same pnpm store), set in the v2 config:
+the repo (visible to host tools, same pnpm store), set in the config:
 
 ```jsonc
 "worktree": { "directory": ".worktrees" }   // relative to the canonical checkout
@@ -87,63 +79,63 @@ and add `.worktrees/` to the repo's (or global) gitignore.
 `worktree.useRelativePaths` is deliberately not enabled: hosts with git < 2.48
 cannot read such repos.
 
-## Migrate v1 -> v2
+## Leaving the v1/v2 split
 
-Stop all v1 OpenCode instances, then:
+Coming from the old `oc1`/`oc2` setup with `*-v2` dirs? See
+[MIGRATION.md](MIGRATION.md).
 
-```bash
-./open-code/migrate-v2.sh
-```
+## Config notes
 
-Copies `~/.config/opencode`, `~/.local/share/opencode` (sessions, auth) and
-`~/.local/state/opencode` into `*-v2` copies; v1 dirs stay untouched. Then edit
-`~/.config/opencode-v2/opencode.json`:
+`~/.config/opencode/opencode.json`:
 
 - `plugin` -> `plugins`; V1 plugins do not load in v2. Currently:
   `@tarquinen/opencode-dcp@latest` (>= 3.2.0), `@sveltejs/opencode`,
   `opencode-claude-auth` -> `@ex-machina/opencode-anthropic-auth@next`.
   `opencode plugin add <pkg>` also works.
 - Move secrets out of the file: `"x-api-key": "{env:EXA_API_KEY}"`,
-  figma `client_secret: "{env:FIGMA_CLIENT_SECRET}"`. `oc2` and compose pass
+  figma `client_secret: "{env:FIGMA_CLIENT_SECRET}"`. `oc` and compose pass
   these env vars through.
 - LSP config is accepted but ignored in v2.
 - Docs: https://opencode.ai/v2/docs
 
-## Local use: `oc2`
+## Local use: `oc`
 
-Copy/symlink `oc1` and `oc2` into `~/.local/bin`.
+Copy/symlink `oc` into `~/.local/bin`.
 
 ```bash
-oc2                       # TUI in $PWD (private --standalone server)
-oc2 --gpu                 # same with --gpus all
-oc2 shell [--gpu]         # bash in the same container setup
-oc2 remote http://10.8.0.5:4096   # TUI against a running server
-oc2 connect myserver      # SSH tunnel to myserver:4096 (127.0.0.1 there), then TUI
-oc2 disconnect myserver   # close that tunnel
+oc                        # TUI in $PWD (private --standalone server)
+oc --gpu                  # same with --gpus all
+oc shell [--gpu]          # bash in the same container setup
+oc remote http://10.8.0.5:4096   # TUI against a running server
+oc connect myserver       # SSH tunnel to myserver:4096 (127.0.0.1 there), then TUI
+oc disconnect myserver    # close that tunnel
 ```
 
-`oc2 connect` keeps one SSH tunnel per host (control socket in
-`~/.cache/oc2/`). It stays up after the TUI exits, so several clients can share
+`oc connect` keeps one SSH tunnel per host (control socket in
+`~/.cache/oc/`). It stays up after the TUI exits, so several clients can share
 it; the next `connect` reuses it. Local port: the first free one from
-`OC2_LOCAL_PORT` (14096) upwards, so you can connect to several servers at once.
+`OC_LOCAL_PORT` (14096) upwards, so you can connect to several servers at once.
 
-Per-machine settings in `~/.config/oc2.env` (sourced bash):
+Per-machine settings in `~/.config/oc.env` (sourced bash):
 
 ```bash
-OC2_PROJECTS=$HOME/Projects
-OC2_SSH_KEY=$HOME/.ssh/ptaq-agent
-OC2_EXTRA_MOUNTS=("$HOME/.config/nvim/nvchad")
-OC2_CA_DIR=$HOME/.config/agent-ca  # extra CAs to trust (optional)
-OPENCODE_PASSWORD=...            # for remote/connect
-OC2_LOCAL_PORT=14096             # first local port tried by connect
+OC_PROJECTS=$HOME/Projects
+OC_SSH_KEY=$HOME/.ssh/ptaq-agent
+OC_EXTRA_MOUNTS=("$HOME/.config/nvim/nvchad")
+OC_CA_DIR=$HOME/.config/agent-ca  # extra CAs to trust (optional)
+OPENCODE_PASSWORD=...             # for remote/connect
+OC_LOCAL_PORT=14096               # first local port tried by connect
 EXA_API_KEY=...
 ```
 
-Mounted: `$OC2_PROJECTS`, `$PWD` (if outside it), the `*-v2` OpenCode dirs,
-`~/.local/share/pnpm`, `~/.claude`, `~/.config/gh`, `~/.gitconfig` and `~/.config/git` (read-only), the SSH key, extras.
-Missing paths are skipped (Docker would otherwise create them as root).
+Mounted: `$OC_PROJECTS`, `$PWD` (if outside it), the OpenCode dirs,
+`~/.local/share/pnpm`, `~/.claude`, `~/.config/gh`, `~/.gitconfig` and
+`~/.config/git` (read-only), the SSH key, extras. The OpenCode dirs and the
+pnpm store are created if missing; other missing paths are skipped (Docker
+would otherwise create them as root), with a message only for `$OC_PROJECTS`,
+`$PWD` and extras.
 
-`oc2` uses `--standalone` on purpose: v2 otherwise discovers/starts a shared
+`oc` uses `--standalone` on purpose: OpenCode otherwise discovers/starts a shared
 per-user background service via `~/.local/state/opencode/service.json`. With
 `--network=host` and shared state a container client could attach to a
 service running elsewhere (host or another container) and run tools there.
@@ -157,8 +149,8 @@ attach (TUI from laptop, Android app over VPN).
 cd open-code
 cp .env.example .env && $EDITOR .env      # HOST_*, AGENT_SSH_KEY, password, keys
 # create host dirs first, otherwise Docker creates them root-owned:
-mkdir -p ~/.config/opencode-v2 ~/.local/share/opencode-v2 \
-         ~/.local/state/opencode-v2 ~/.cache/opencode-v2 ~/.local/share/pnpm
+mkdir -p ~/.config/opencode ~/.local/share/opencode \
+         ~/.local/state/opencode ~/.cache/opencode ~/.local/share/pnpm
 docker compose --profile gpu up -d        # all GPUs
 docker compose --profile cpu up -d        # or without GPUs
 docker compose --profile gpu logs -f
@@ -198,17 +190,17 @@ docker compose --profile gpu logs -f
 ### Clients
 
 ```bash
-oc2 connect myserver                          # SSH tunnel, works with BIND_IP=127.0.0.1
+oc connect myserver                          # SSH tunnel, works with BIND_IP=127.0.0.1
 # TUI on the server itself, in the current project:
 docker exec -it -u "$(id -u):$(id -g)" -e HOME="$HOME" -w "$PWD" \
-  opencode-v2-gpu opencode --server http://127.0.0.1:4096
+  opencode-gpu opencode --server http://127.0.0.1:4096
 ```
 
 Recreating the container (`docker compose up -d`) kills the server the agent
 runs on; do that yourself, not from an agent session. Sessions persist.
 - The server starts in `PROJECTS_DIR`. Known bug
   ([#47665](https://github.com/anomalyco/opencode/issues/47665)): a `--server`
-  client sends its *local* cwd as project directory; therefore `oc2 remote`
+  client sends its *local* cwd as project directory; therefore `oc remote`
   connects without a directory. Pick the project/session in the TUI.
 - `/var/run/docker.sock` is mounted: that is root-equivalent on the host. The
   container limits accidents (wrong paths, `rm -rf`), not a malicious agent.
@@ -240,7 +232,7 @@ docker run --rm -it binwiederhier/ntfy:v2.34.0 user hash   # -> NTFY_PASSWORD_HA
 echo "tk_$(openssl rand -hex 32 | head -c 29)"              # -> NTFY_TOKEN
 docker compose up -d hatchet-postgres hatchet-lite ntfy caddy
 # worker token -> HATCHET_CLIENT_TOKEN in .env
-docker exec opencode-v2-hatchet /hatchet-admin token create --config /config \
+docker exec opencode-hatchet /hatchet-admin token create --config /config \
   --tenant-id 707d0855-80ab-4e1f-a156-f1c4546cbf52 --name workflow-worker --expiresIn 87600h
 docker compose up -d workflow-worker
 # the server needs HATCHET_* too (to trigger runs from a session); this kills it:
@@ -262,7 +254,7 @@ docker compose up -d opencode-gpu
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/ptaq-agent -C "opencode-agent"
-# add ~/.ssh/ptaq-agent.pub to GitHub; set OC2_SSH_KEY / AGENT_SSH_KEY
+# add ~/.ssh/ptaq-agent.pub to GitHub; set OC_SSH_KEY / AGENT_SSH_KEY
 ```
 
 GitHub and Bitbucket host keys are in `/etc/ssh/ssh_known_hosts`. Verify inside:

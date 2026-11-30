@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# OpenCode launcher (image open-code).
+#
+#   oc [--gpu] [opencode args...]        local TUI in $PWD, private (--standalone) server
+#   oc shell [--gpu]                     bash in the same container setup
+#   oc remote <url> [opencode args...]   TUI against a running server (e.g. over VPN)
+#   oc connect <ssh-host> [port]         shared SSH tunnel to a server bound to 127.0.0.1, then TUI
+#   oc disconnect <ssh-host>             close that tunnel
+#
+# Every path is mounted at the same absolute path as on the host (see README).
+# Per-machine settings go to ${XDG_CONFIG_HOME:-~/.config}/oc.env (sourced):
+#   OC_IMAGE=open-code
+#   OC_PROJECTS=$HOME/Projects
+#   OC_SSH_KEY=$HOME/.ssh/ptaq-agent           # .pub next to it is mounted too
+#   OC_EXTRA_MOUNTS=($HOME/.config/nvim/nvchad) # bash array, same-path mounts
+#   OC_CA_DIR=$HOME/.config/agent-ca            # extra CAs (*.crt/*.pem) to trust
+#   OC_LOCAL_PORT=14096                         # first local port tried by `oc connect`
+#   OPENCODE_PASSWORD=...                       # for remote/connect
+#   EXA_API_KEY=...                             # any other NAME=value is passed
+#                                               # into the container as env
+set -euo pipefail
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/oc.env"
+if [ ! -f "$CFG" ] && [ -f "${CFG%oc.env}oc2.env" ]; then
+  echo "oc: ${CFG%oc.env}oc2.env is no longer read; rename it to $CFG and OC2_* to OC_*" >&2
+fi
+# shellcheck source=/dev/null
+[ -f "$CFG" ] && { set -a; . "$CFG"; set +a; }
+
+OC_IMAGE="${OC_IMAGE:-open-code}"
+OC_PROJECTS="${OC_PROJECTS:-$HOME/Projects}"
+OC_SSH_KEY="${OC_SSH_KEY:-}"
+OC_LOCAL_PORT="${OC_LOCAL_PORT:-14096}"
+if ! declare -p OC_EXTRA_MOUNTS >/dev/null 2>&1; then OC_EXTRA_MOUNTS=(); fi
+
+die() { echo "oc: $*" >&2; exit 1; }
+
+ARGS=(
+  --rm --interactive --tty
+  --init
+  --network=host
+  -e HOST_USER="$(id -un)" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e HOST_HOME="$HOME"
+)
+# terminal capabilities: without COLORTERM the TUI falls back to 256 colors
+for v in TERM COLORTERM TERM_PROGRAM; do
+  [ -n "${!v:-}" ] && ARGS+=(-e "$v")
+done
+# the client reads OPENCODE_PASSWORD, `opencode serve` OPENCODE_SERVER_PASSWORD
+pw="${OPENCODE_PASSWORD:-${OPENCODE_SERVER_PASSWORD:-}}"
+if [ -n "$pw" ]; then
+  export OPENCODE_PASSWORD="$pw" OPENCODE_SERVER_PASSWORD="$pw"
+  ARGS+=(-e OPENCODE_PASSWORD -e OPENCODE_SERVER_PASSWORD)
+fi
+# every other NAME=... in oc.env is forwarded into the container
+if [ -f "$CFG" ]; then
+  while IFS= read -r v; do
+    case "$v" in OC_* | OPENCODE_PASSWORD | OPENCODE_SERVER_PASSWORD) continue ;; esac
+    [ -n "${!v:-}" ] && ARGS+=(-e "$v")
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$CFG")
+fi
+
+MOUNTED=()
+# mount_same <host-path> [ro]: same path inside; skipped if missing so docker
+# does not create root-owned dirs on the host.
+mount_same() {
+  [ -e "$1" ] || { echo "oc: skip missing $1" >&2; return 0; }
+  mount_opt "$@"
+}
+# mount_opt: like mount_same, but optional paths are skipped silently
+mount_opt() {
+  [ -e "$1" ] || return 0
+  ARGS+=(-v "$1:$1${2:+:$2}")
+  MOUNTED+=("$1")
+}
+
+# leftover of the former v1/v2 split: refuse to start on the old v1 data
+for d in .config/opencode .local/share/opencode .local/state/opencode .cache/opencode; do
+  [ -e "$HOME/$d-v2" ] && die "$HOME/$d-v2 still exists; move it to $HOME/$d first (see README)"
+done
+
+# opencode dirs and the shared pnpm store must persist on the host
+for d in .config/opencode .local/share/opencode .local/state/opencode .cache/opencode .local/share/pnpm; do
+  mkdir -p "$HOME/$d"
+  mount_same "$HOME/$d"
+done
+
+mount_same "$OC_PROJECTS"
+mount_opt "$HOME/.claude"
+mount_opt "$HOME/.config/gh"
+mount_opt "$HOME/.gitconfig" ro
+mount_opt "$HOME/.config/git" ro
+if [ -n "$OC_SSH_KEY" ]; then
+  [ -f "$OC_SSH_KEY" ] || die "OC_SSH_KEY=$OC_SSH_KEY not found"
+  ARGS+=(-v "$OC_SSH_KEY:$HOME/.ssh/id_ed25519:ro")
+  [ -f "$OC_SSH_KEY.pub" ] && ARGS+=(-v "$OC_SSH_KEY.pub:$HOME/.ssh/id_ed25519.pub:ro")
+fi
+for m in "${OC_EXTRA_MOUNTS[@]}"; do mount_same "$m"; done
+if [ -n "${OC_CA_DIR:-}" ]; then
+  [ -d "$OC_CA_DIR" ] || die "OC_CA_DIR=$OC_CA_DIR not found"
+  ARGS+=(-v "$OC_CA_DIR:/etc/agent/ca-certificates:ro")
+fi
+
+# Working directory: $PWD, mounted on its own if not covered already.
+PWD_REAL="$(pwd -P)"
+covered=false
+for m in "${MOUNTED[@]}"; do
+  case "$PWD_REAL/" in "$m"/*) covered=true; break ;; esac
+done
+$covered || mount_same "$PWD_REAL"
+ARGS+=(-w "$PWD_REAL")
+
+GPU=false
+if [ "${1:-}" = "--gpu" ]; then GPU=true; shift; fi
+$GPU && ARGS+=(--gpus all)
+
+PROJ="$(basename "$PWD_REAL")"
+run() { docker run --name "oc-${PROJ}-$$" "${ARGS[@]}" "$OC_IMAGE" "$@"; }
+
+# Shared SSH tunnels: one ssh master per host, kept after the client exits so
+# several clients can use it; closed with `oc disconnect <host>`.
+TUNNEL_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/oc"
+tunnel_paths() {
+  local id="${1//[^A-Za-z0-9._@-]/_}"
+  SOCK="$TUNNEL_DIR/ssh-$id.sock"
+  PORTFILE="$TUNNEL_DIR/ssh-$id.port"
+}
+tunnel_up() {
+  tunnel_paths "$1"
+  [ -S "$SOCK" ] && [ -s "$PORTFILE" ] && ssh -S "$SOCK" -O check "$1" 2>/dev/null
+}
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+tunnel_start() {
+  local host="$1" rport="$2" lport="$OC_LOCAL_PORT"
+  tunnel_paths "$host"
+  mkdir -p "$TUNNEL_DIR"
+  rm -f "$SOCK" "$PORTFILE"
+  # first free local port from OC_LOCAL_PORT up, so several hosts can be connected
+  while port_busy "$lport"; do
+    lport=$((lport + 1))
+    [ "$lport" -lt $((OC_LOCAL_PORT + 100)) ] || die "no free local port near $OC_LOCAL_PORT"
+  done
+  ssh -f -N -M -S "$SOCK" -o ExitOnForwardFailure=yes \
+    -L "127.0.0.1:${lport}:127.0.0.1:${rport}" "$host"
+  echo "$lport" >"$PORTFILE"
+  echo "oc: tunnel 127.0.0.1:$lport -> $host:$rport (close: oc disconnect $host)" >&2
+}
+
+case "${1:-}" in
+  shell)
+    shift
+    if [ "${1:-}" = "--gpu" ]; then ARGS+=(--gpus all); shift; fi
+    run bash "$@"
+    ;;
+  remote)
+    shift
+    url="${1:?usage: oc remote <url> [opencode args...]}"; shift
+    # No directory argument: with --server the client would send its own cwd
+    # (anomalyco/opencode#47665); the server uses its working_dir instead.
+    run opencode --server "$url" "$@"
+    ;;
+  connect)
+    shift
+    host="${1:?usage: oc connect <ssh-host> [remote-port]}"
+    rport="${2:-4096}"
+    tunnel_up "$host" || tunnel_start "$host" "$rport"
+    run opencode --server "http://127.0.0.1:$(cat "$PORTFILE")"
+    ;;
+  disconnect)
+    shift
+    host="${1:?usage: oc disconnect <ssh-host>}"
+    tunnel_paths "$host"
+    if tunnel_up "$host"; then
+      ssh -S "$SOCK" -O exit "$host" 2>/dev/null || true
+      echo "oc: tunnel to $host closed" >&2
+    else
+      echo "oc: no tunnel to $host" >&2
+    fi
+    rm -f "$PORTFILE"
+    ;;
+  *)
+    run opencode --standalone "$@"
+    ;;
+esac
