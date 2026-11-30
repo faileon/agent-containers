@@ -217,6 +217,7 @@ server, so you can open it from any OpenCode client and step in.
 | `hatchet-postgres` | - (compose network) | - | Hatchet database |
 | `ntfy` | 2586 | `https://<PUBLIC_HOST>:4445` | push notifications |
 | `workflow-worker` | none (dials out) | - | runs the workflows of `WF_WORKER_DIR` |
+| `workflow-worker-sitrep` | none (dials out) | - | same for `WF_WORKER_SITREP_DIR` (sitrep) |
 
 The worker uses the same image and mounts as the server but is a separate
 container: restarting it (new workflow code) does not touch agent sessions.

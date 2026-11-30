@@ -105,6 +105,18 @@ services:
       hatchet-lite:
         condition: service_healthy
 
+  # Second worker, for sitrep. It shares the Hatchet tenant with the worker
+  # above; sitrep registers its workflows under the `sitrep` namespace.
+  workflow-worker-sitrep:
+    <<: *opencode
+    profiles: [workflows]
+    container_name: opencode-workflow-worker-sitrep
+    working_dir: ${WF_WORKER_SITREP_DIR:-${PROJECTS_DIR:-${HOST_HOME}/Projects}/datera/sitrep/.worktrees/wf-worker}
+    command: ["pnpm", "wf", "worker"]
+    depends_on:
+      hatchet-lite:
+        condition: service_healthy
+
   hatchet-postgres:
     image: postgres:15.6
     profiles: [workflows]
