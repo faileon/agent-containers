@@ -16,11 +16,13 @@
 #   OC2_CA_DIR=$HOME/.config/agent-ca            # extra CAs (*.crt/*.pem) to trust
 #   OC2_LOCAL_PORT=14096                         # first local port tried by `oc2 connect`
 #   OPENCODE_PASSWORD=...                        # for remote/connect
+#   EXA_API_KEY=...                              # any other NAME=value is passed
+#                                                # into the container as env
 set -euo pipefail
 
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/oc2.env"
 # shellcheck source=/dev/null
-[ -f "$CFG" ] && . "$CFG"
+[ -f "$CFG" ] && { set -a; . "$CFG"; set +a; }
 
 OC2_IMAGE="${OC2_IMAGE:-open-code:v2}"
 OC2_PROJECTS="${OC2_PROJECTS:-$HOME/Projects}"
@@ -42,9 +44,13 @@ if [ -n "$pw" ]; then
   export OPENCODE_PASSWORD="$pw" OPENCODE_SERVER_PASSWORD="$pw"
   ARGS+=(-e OPENCODE_PASSWORD -e OPENCODE_SERVER_PASSWORD)
 fi
-for v in EXA_API_KEY FIGMA_CLIENT_SECRET; do
-  [ -n "${!v:-}" ] && ARGS+=(-e "$v")
-done
+# every other NAME=... in oc2.env is forwarded into the container
+if [ -f "$CFG" ]; then
+  while IFS= read -r v; do
+    case "$v" in OC2_* | OPENCODE_PASSWORD | OPENCODE_SERVER_PASSWORD) continue ;; esac
+    [ -n "${!v:-}" ] && ARGS+=(-e "$v")
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$CFG")
+fi
 
 MOUNTED=()
 # mount <host-path> [ro]: same path inside; skipped if missing so docker does
